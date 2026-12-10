@@ -70,8 +70,81 @@ acs_raw <- get_acs(
 
 ```
 
-
 # 3. Data Wrangling & Quality Checks
+
+```{r Data-pre-filtering}
+# Num Request Types
+data311_raw %>%
+  group_by(sr_type) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  arrange(desc(count)) %>%
+  kable(caption = "Requests by type")
+
+# Status
+data311_raw %>%
+  group_by(status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  kable(caption = "Requests by status")
+
+# Duplicates
+data311_raw %>%
+  group_by(duplicate) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  kable(caption = "Duplicate Requests")
+
+# Missing values
+data311_raw %>%
+  summarise(across(c(sr_type, status, created_date, closed_date, community_area, ward, zip_code, latitude, longitude),
+                   ~ sum(is.na(.)))) %>%
+  kable(caption = "Missing values by column")
+
+n_distinct(data311_raw$community_area)
+
+```
+
+```{r Data-Clean}
+data311_clean <- data311_raw %>%
+  # Removing records that shouldn't be analysed
+  filter(
+    is.na(duplicate) | duplicate == FALSE,
+    is.na(legacy_record) | legacy_record == FALSE,
+    status != "Canceled",
+    !is.na(created_date)
+  ) %>%
+  mutate(
+    # Ticket duration + turns dates to (YYYY-MM-DD)
+    days_to_resolve = as.numeric(as.Date(substr(closed_date, 1, 10)) - as.Date(substr(created_date, 1, 10))),
+    within_7 = if_else(!is.na(days_to_resolve) & days_to_resolve <= 7, 1, 0),
+    within_30 = if_else(!is.na(days_to_resolve) & days_to_resolve <= 30, 1, 0),
+    
+    # Column for describing length of data
+    time_group = if_else(within_7 == 1, "0-7 days", 
+                         if_else(within_30 == 1, "8-30 days", "Over 30 days or open")),
+    
+    community_area = as.numeric(community_area),
+    ward = as.numeric(ward),
+    longitude = as.numeric(longitude),
+    latitude = as.numeric(latitude),
+    zip_code = as.numeric(zip_code),
+    created_month = substr(created_date, 6, 7)
+  ) %>%
+  filter(
+    community_area >= 1, community_area <= 77,
+    !is.na(longitude),
+    !is.na(latitude),
+    is.na(days_to_resolve) | days_to_resolve >= 0
+  )
+
+cat("Rows before cleaning:", nrow(data311_raw), "\n")
+cat("Rows after cleaning:", nrow(data311_clean), "\n")
+```
+
+# Cleaning Decisions:
+
+- Removed duplicates. City likely closes duplicate requests with the original request. Would affect response time.
+- Removed legacy records. Legacy records are from a prior 311 system. 
+- Removed canceled requests. They were never worked on.
+- Removed rows with missing area. Area is needed for data analysis.
 
 # 4. Reproducible Reporting
 
