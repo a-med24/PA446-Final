@@ -1,0 +1,79 @@
+---
+title: "Report"
+author: "Alex Medina"
+date: "`r Sys.Date()`"
+output: 
+  html_document:
+    toc: true
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(tidyverse)
+library(janitor)
+library(httr)
+library(jsonlite)
+library(tidycensus)
+library(rpart)
+library(rpart.plot)
+library(knitr)
+
+dir.create("data", showWarnings = FALSE)
+dir.create("data/raw", showWarnings = FALSE)
+dir.create("data/processed", showWarnings = FALSE)
+```
+
+# 1. Civic Problem
+
+Research Question: Are 311 requests resolved equally fast across Chicago neighborhoods?
+
+# 2. Data Acquisition
+
+```{r acquire}
+
+data311 <- "data/raw/data311.csv"
+
+if (!file.exists(data311)) {
+  api_url <- "https://data.cityofchicago.org/resource/v6vf-nfxy.json"
+  
+  response <- GET(api_url, query = list(
+    "$where" = paste("created_date >= '2025-06-01' AND created_date < '2025-09-01'",
+                     "AND (upper(sr_type) like '%POTHOLE%' OR upper(sr_type) like '%STREET LIGHT%'", "OR upper(sr_type) like '%ABANDONED VEHICLE%')"),
+    "$limit" = 50000 
+  ))
+  
+  data311_raw <- fromJSON(content(response, as = "text"))
+  
+  data311_raw <- data311_raw %>%
+    select(sr_number, sr_type, status, created_date, closed_date, community_area, ward, zip_code, latitude, longitude, duplicate, legacy_record)
+  
+  write_csv(data311_raw, data311)
+}
+  data311_raw <- read_csv(data311) %>%
+    clean_names()
+  
+  nrow(data311_raw)
+  head(data311_raw)
+  
+```
+
+```{r acquire-acs}
+acs_raw <- get_acs(
+  geography = "zcta",
+  variables = c(med_income = "B19013_001", total_pop = "B01003_001"),
+  year = 2023,
+  output = "wide"
+) %>%
+  clean_names()
+
+```
+
+
+# 3. Data Wrangling & Quality Checks
+
+# 4. Reproducible Reporting
+
+# 5. Advanced Analysis
+
