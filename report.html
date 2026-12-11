@@ -13,7 +13,7 @@
 
 <meta name="date" content="2026-12-11" />
 
-<title>Report</title>
+<title>Are 311 Requests Resolved Equally Fast Across Chicago Neighborhoods</title>
 
 <script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
 // be compatible with the behavior of Pandoc < 2.8).
@@ -368,7 +368,8 @@ display: none;
 
 
 
-<h1 class="title toc-ignore">Report</h1>
+<h1 class="title toc-ignore">Are 311 Requests Resolved Equally Fast
+Across Chicago Neighborhoods</h1>
 <h4 class="author">Alex Medina</h4>
 <h4 class="date">2026-12-11</h4>
 
@@ -383,6 +384,20 @@ Acquisition</a></li>
 <li><a href="#data-wrangling-quality-checks" id="toc-data-wrangling-quality-checks">3. Data Wrangling &amp; Quality
 Checks</a>
 <ul>
+<li><a href="#initial-quality-checks-on-the-39472-raw-311-records-showed-8240-duplicates-11251-missing-a-zip-code-107-missing-a-community-area-98-missing-a-ward-and-25-missing-latitudelongitude.-by-status-39113-were-completed-347-open-and-12-canceled." id="toc-initial-quality-checks-on-the-39472-raw-311-records-showed-8240-duplicates-11251-missing-a-zip-code-107-missing-a-community-area-98-missing-a-ward-and-25-missing-latitudelongitude.-by-status-39113-were-completed-347-open-and-12-canceled.">Initial
+quality checks on the 39,472 raw 311 records showed 8,240 duplicates,
+11,251 missing a zip code, 107 missing a community area, 98 missing a
+ward, and 25 missing latitude/longitude. By status, 39,113 were
+completed, 347 open, and 12 canceled.</a></li>
+<li><a href="#in-table-1-request-types-with-at-lest-50-closed-within-0-7-days-are-grouped-as-short-turnaround-street-light-out-complaint-street-light-pole-damage-complaint-and-street-light-on-during-day-complaint.-request-types-below-50-in-0-7-days-are-grouped-as-long-turnaround-abandoned-vehicel-complaint-pothole-in-street-complaint-alley-pothole-complaint-and-street-light-pole-door-missing-complaint.-street-light-pole-door-missing-stands-out-with-72.6-taking-over-30-days-or-remaining-open-with-an-average-of-about-122-days-for-closed-requests." id="toc-in-table-1-request-types-with-at-lest-50-closed-within-0-7-days-are-grouped-as-short-turnaround-street-light-out-complaint-street-light-pole-damage-complaint-and-street-light-on-during-day-complaint.-request-types-below-50-in-0-7-days-are-grouped-as-long-turnaround-abandoned-vehicel-complaint-pothole-in-street-complaint-alley-pothole-complaint-and-street-light-pole-door-missing-complaint.-street-light-pole-door-missing-stands-out-with-72.6-taking-over-30-days-or-remaining-open-with-an-average-of-about-122-days-for-closed-requests.">In
+Table 1, request types with at lest 50% closed within 0-7 days are
+grouped as Short-Turnaround: Street Light Out Complaint, Street Light
+Pole Damage Complaint, and Street Light On During Day Complaint. Request
+types below 50% in 0-7 days are grouped as Long-Turnaround: Abandoned
+Vehicel Complaint, Pothole in Street Complaint, Alley Pothole Complaint,
+and Street Light Pole Door Missing Complaint. Street Light Pole Door
+Missing stands out, with 72.6% taking over 30 days or remaining open
+with an average of about 122 days for closed requests.</a></li>
 <li><a href="#the-following-sections-are-to-find-if-neighborhoods-that-report-less-face-any-language-barriers-or-less-internet-access.-unfortunately-this-is-limited-with-census-population-areas-only-being-available-by-zip-code-so-this-is-1000-residents-by-zip-code.-this-was-to-check-any-other-possible-independent-variables-outside-of-testing-just-by-area-aka-checking-if-there-are-any-areas-that-naturally-dont-submit-as-many-requests-due-to-outlying-factors" id="toc-the-following-sections-are-to-find-if-neighborhoods-that-report-less-face-any-language-barriers-or-less-internet-access.-unfortunately-this-is-limited-with-census-population-areas-only-being-available-by-zip-code-so-this-is-1000-residents-by-zip-code.-this-was-to-check-any-other-possible-independent-variables-outside-of-testing-just-by-area-aka-checking-if-there-are-any-areas-that-naturally-dont-submit-as-many-requests-due-to-outlying-factors">The
 following sections are to find if neighborhoods that report less face
 any language barriers or less internet access. Unfortunately, this is
@@ -430,11 +445,20 @@ requests</a></li>
 
 <div id="civic-problem" class="section level1">
 <h1>1. Civic Problem</h1>
-<p>Research Question: Are 311 requests resolved equally fast across
-Chicago neighborhoods?</p>
+<p><strong>Research Question:</strong> Are 311 requests resolved equally
+fast across Chicago neighborhoods?</p>
+<p><strong>Why?</strong> 311 response times directly affect quality of
+life. The whole purpose of the question is to see whether certain
+communities may wait longer for upkeep. Tracking resolution speed across
+Chicago’s community areas helps show whether maitenance is delivered
+evenly or unevenly across the city.</p>
 </div>
 <div id="data-acquisition" class="section level1">
 <h1>2. Data Acquisition</h1>
+<p><strong>Data Decisions:</strong> I separated short request types and
+long request types toward the beginning. Judging every request time
+against the same clock would penalize neighborhoods that report a higher
+amount of slower request types</p>
 <pre class="r"><code>data311 &lt;- &quot;data/raw/data311.csv&quot;
 
 if (!file.exists(data311)) {
@@ -494,6 +518,11 @@ if (!file.exists(data311)) {
 ) %&gt;%
   clean_names()</code></pre>
 <pre><code>## Getting data from the 2019-2023 5-year ACS</code></pre>
+<p><strong>Data Utilized:</strong> I utilized June-August 2025 311
+service requests for potholes, street lights, and abandoned vehicles
+from the Chicago Data Portal API using GET() and fromJSON(). I also
+pulled data from 2019-2023 5-year American Community Survey using
+‘tidycensus’ for internet and language data by zip code.</p>
 </div>
 <div id="data-wrangling-quality-checks" class="section level1">
 <h1>3. Data Wrangling &amp; Quality Checks</h1>
@@ -641,6 +670,11 @@ data311_raw %&gt;%
 </table>
 <pre class="r"><code>n_distinct(data311_raw$community_area)</code></pre>
 <pre><code>## [1] 78</code></pre>
+<div id="initial-quality-checks-on-the-39472-raw-311-records-showed-8240-duplicates-11251-missing-a-zip-code-107-missing-a-community-area-98-missing-a-ward-and-25-missing-latitudelongitude.-by-status-39113-were-completed-347-open-and-12-canceled." class="section level3">
+<h3>Initial quality checks on the 39,472 raw 311 records showed 8,240
+duplicates, 11,251 missing a zip code, 107 missing a community area, 98
+missing a ward, and 25 missing latitude/longitude. By status, 39,113
+were completed, 347 open, and 12 canceled.</h3>
 <pre class="r"><code>data311_clean &lt;- data311_raw %&gt;%
   # Removing records that shouldn&#39;t be analysed
   filter(
@@ -792,6 +826,17 @@ take</caption>
 </tr>
 </tbody>
 </table>
+</div>
+<div id="in-table-1-request-types-with-at-lest-50-closed-within-0-7-days-are-grouped-as-short-turnaround-street-light-out-complaint-street-light-pole-damage-complaint-and-street-light-on-during-day-complaint.-request-types-below-50-in-0-7-days-are-grouped-as-long-turnaround-abandoned-vehicel-complaint-pothole-in-street-complaint-alley-pothole-complaint-and-street-light-pole-door-missing-complaint.-street-light-pole-door-missing-stands-out-with-72.6-taking-over-30-days-or-remaining-open-with-an-average-of-about-122-days-for-closed-requests." class="section level3">
+<h3>In Table 1, request types with at lest 50% closed within 0-7 days
+are grouped as Short-Turnaround: Street Light Out Complaint, Street
+Light Pole Damage Complaint, and Street Light On During Day Complaint.
+Request types below 50% in 0-7 days are grouped as Long-Turnaround:
+Abandoned Vehicel Complaint, Pothole in Street Complaint, Alley Pothole
+Complaint, and Street Light Pole Door Missing Complaint. Street Light
+Pole Door Missing stands out, with 72.6% taking over 30 days or
+remaining open with an average of about 122 days for closed
+requests.</h3>
 <pre class="r"><code># Add each request&#39;s group, then define &quot;on time&quot;
 data311_clean &lt;- data311_clean %&gt;%
   left_join(select(type_summary, sr_type, type_group), by = &quot;sr_type&quot;) %&gt;%
@@ -828,6 +873,7 @@ write_csv(data311_clean, &quot;data/processed/data311_clean.csv&quot;)</code></p
     perc_no_internet = if_else(with_zip &gt;= 10, perc_no_internet, NA),
     perc_limited_english = if_else(with_zip &gt;= 10, perc_limited_english, NA)
   )</code></pre>
+</div>
 <div id="the-following-sections-are-to-find-if-neighborhoods-that-report-less-face-any-language-barriers-or-less-internet-access.-unfortunately-this-is-limited-with-census-population-areas-only-being-available-by-zip-code-so-this-is-1000-residents-by-zip-code.-this-was-to-check-any-other-possible-independent-variables-outside-of-testing-just-by-area-aka-checking-if-there-are-any-areas-that-naturally-dont-submit-as-many-requests-due-to-outlying-factors" class="section level2">
 <h2>The following sections are to find if neighborhoods that report less
 face any language barriers or less internet access. Unfortunately, this
@@ -1340,9 +1386,6 @@ Figure 5b. Long-Turnaround: average days to complete each request type,
 by community area
 </p>
 </div>
-<!-- TODO: Answer the research question. How big is the gap between the slowest and fastest
-     community areas in each group (Tables 3a-3b, Figures 3a-3b)? Which areas are slowest
-     (Tables 4-5)? Which request types are slow in which areas (Figures 5a-5b)? -->
 </div>
 </div>
 <div id="advanced-analysis" class="section level1">
