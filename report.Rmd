@@ -164,7 +164,7 @@ type_summary <- data311_clean %>%
     avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
     .groups = "drop"
   ) %>%
-  mutate(type_group = if_else(completed_7_days >= 50, "Short-turnaround", "Long-turnaround")) %>%
+  mutate(type_group = if_else(completed_7_days >= 50, "Short-Turnaround", "Long-Turnaround")) %>%
   arrange(desc(completed_7_days))
 
 kable(type_summary,
@@ -177,7 +177,7 @@ kable(type_summary,
 data311_clean <- data311_clean %>%
   left_join(select(type_summary, sr_type, type_group), by = "sr_type") %>%
   mutate(
-    on_time = if_else(type_group == "Short-turnaround", completed_7_days, completed_8_to_30_days)
+    on_time = if_else(type_group == "Short-Turnaround", completed_7_days, completed_8_to_30_days)
 )
 
 # Adding census data (internet access, limited English) by Zip Code
@@ -203,7 +203,7 @@ area_profile <- data311_clean %>%
     requests = n(),
     with_zip = sum(!is.na(perc_no_internet)),
     perc_completed = round(mean(!is.na(days_to_resolve)) * 100, 1),
-    avg_days = round(mean(days_to_resolve, na.rom = TRUE), 1),
+    avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
     perc_no_internet = round(mean(perc_no_internet, na.rm = TRUE), 1),
     perc_limited_english = round(mean(perc_limited_english, na.rm = TRUE), 1),
     .groups = "drop"
@@ -214,7 +214,7 @@ area_profile <- data311_clean %>%
   )
 
 ```
-
+## The following sections are to find if neighborhoods that report less face any language barriers or less internet access. Unfortunately, this is limited with census population areas only being available by ZIP code so this is 1000 residents by ZIP code. This was to check any other possible independent variables outside of testing just by area aka checking if there are any areas that naturally don't submit as many requests due to outlying factors
 ```{r zip-summary}
 zip_summary <- data311_clean %>%
   filter(!is.na(perc_no_internet), total_pop > 1000) %>%
@@ -223,7 +223,7 @@ zip_summary <- data311_clean %>%
   mutate(requests_per_1000 = requests / total_pop * 1000)
 ```
 
-```{r fig-internet, fig.cap = "Figure 1. 311 requests per 1,000 residents vs. households without internet, by ZIP code"}
+```{r figure-internet, fig.cap = "Figure 1. 311 requests per 1,000 residents vs. households without internet, by ZIP code"}
 ggplot(filter(zip_summary, requests_per_1000 < 20), aes(x = perc_no_internet, y = requests_per_1000)) +
   geom_point(color = "red", size = 2) +
   geom_smooth(method = "lm", se = FALSE, color = "blue") +
@@ -232,8 +232,9 @@ ggplot(filter(zip_summary, requests_per_1000 < 20), aes(x = perc_no_internet, y 
        title = "Do areas with less internet access report less?") +
   theme_minimal()
 ```
+## Future Alex: Write Explanation please
 
-```{r fig-english, fig.cap = "Figure 2. 311 requests per 1,000 residents vs. limited-English households, by ZIP code"}
+```{r figure-english, fig.cap = "Figure 2. 311 requests per 1,000 residents vs. limited-English households, by ZIP code"}
 ggplot(filter(zip_summary, requests_per_1000 < 20), aes(x = perc_limited_english, y = requests_per_1000)) +
   geom_point(color = "red", size = 2) +
   geom_smooth(method = "lm", se = FALSE, color = "blue") +
@@ -242,8 +243,86 @@ ggplot(filter(zip_summary, requests_per_1000 < 20), aes(x = perc_limited_english
        title = "Do areas with more limited-English households report less?") +
   theme_minimal()
 ```
+## Future Alex: Write Explanation please
 
 # 4. Reproducible Reporting
 
+## Average time to resolve each request type
+
+```{r avg-time}
+avg_by_req_type <- data311_clean %>%
+  group_by(sr_type) %>%
+  summarise(
+    requests = n(),
+    closed = sum(!is.na(days_to_resolve)),
+    still_open = sum(is.na(days_to_resolve)),
+    avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
+    .groups = "drop"
+  ) %>%
+  arrange(avg_days)
+
+kable(avg_by_req_type, col.names = c("Request Type", "Requests", "Closed", "Still Open", "Average Days to Resolve (Closed)"), caption = "Table 2. Average time to resolve each request type")
+
+```
+
+```{r area-summary}
+area_summary <- data311_clean %>%
+  group_by(type_group, community_area) %>%
+  summarise(requests = n(),
+            perc_on_time = round(mean(on_time) * 100, 1),
+            avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
+            .groups = "drop") %>%
+  filter(requests >= 30)
+
+# Table 3a: Short-Turnaround
+area_summary %>%
+  filter(type_group == "Short-Turnaround") %>%
+  summarise(areas = n(),
+            lowest = min(perc_on_time),
+            avg = round(mean(perc_on_time), 1),
+            highest = max(perc_on_time),
+            .groups = "drop") %>%
+  mutate(gap = highest - lowest) %>%
+  kable(col.names = c("Community Areas", "Lowest % on Time", "Average % on Time", "Highest % on Time", "Gap (points)"),
+        caption = "Table 3a. Short-Turnaround: How much on-time rates differ across communty areas")
+
+# Table 3b: Short-Turnaround
+area_summary %>%
+  filter(type_group == "Long-Turnaround") %>%
+  summarise(areas = n(),
+            lowest = min(perc_on_time),
+            avg = round(mean(perc_on_time), 1),
+            highest = max(perc_on_time),
+            .groups = "drop") %>%
+  mutate(gap = highest - lowest) %>%
+  kable(col.names = c("Community Areas", "Lowest % on Time", "Average % on Time", "Highest % on Time", "Gap (points)"),
+        caption = "Table 3b. Long-Turnaround: How much on-time rates differ across communty areas")
+```
+
+```{r fig-area-both, fig.show = "hold", out.width = "50%", fig.width = 6, fig.height = 11, fig.cap = c("Figure 3a. Short-Turnaround: on-time rate by community area", "Figure 3b. Long-Turnaround: on-time rate by community area")}
+# Short-Turnaround (left)
+area_summary %>%
+  filter(type_group == "Short-Turnaround") %>%
+  ggplot(aes(x = factor(community_area, levels = 77:1), y = perc_on_time)) +
+  geom_col(fill = "red") +
+  coord_flip() +
+  labs(x = "Community area",
+       y = "% resolved on time (within 7 days)",
+       title = "Short-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+
+# Long-Turnaround (right)
+area_summary %>%
+  filter(type_group == "Long-Turnaround") %>%
+  ggplot(aes(x = factor(community_area, levels = 77:1), y = perc_on_time)) +
+  geom_col(fill = "blue") +
+  coord_flip() +
+  labs(x = "Community area",
+       y = "% resolved on time (within 30 days)",
+       title = "Long-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+```
 # 5. Advanced Analysis
 
