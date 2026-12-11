@@ -1,5 +1,5 @@
 ---
-title: "Report"
+title: "Are 311 Requests Resolved Equally Fast Across Chicago Neighborhoods"
 author: "Alex Medina"
 date: "`r Sys.Date()`"
 output: 
@@ -27,7 +27,14 @@ dir.create("data/processed", showWarnings = FALSE)
 
 # 1. Civic Problem
 
-Research Question: Are 311 requests resolved equally fast across Chicago neighborhoods?
+**Research Question:** Are 311 requests resolved equally fast across Chicago neighborhoods?
+
+**Why?** 311 response times directly affect quality of life. The whole purpose of the question is to see whether certain communities may wait longer for upkeep. Tracking resolution speed across Chicago's community areas helps show whether maitenance is delivered evenly or unevenly across the city.
+
+**Data Decisions:**
+
+**Data Utilized:**
+
 
 # 2. Data Acquisition
 
@@ -180,7 +187,7 @@ data311_clean <- data311_clean %>%
     on_time = if_else(type_group == "Short-Turnaround", completed_7_days, completed_8_to_30_days)
 )
 
-# Adding census data (internet access, limited English) by Zip Code
+# Adding census data by Zip Code
 acs_clean <- acs_raw %>%
   mutate(
     zip_code = as.numeric(geoid),
@@ -270,6 +277,7 @@ area_summary <- data311_clean %>%
   group_by(type_group, community_area) %>%
   summarise(requests = n(),
             perc_on_time = round(mean(on_time) * 100, 1),
+            perc_completed = round(mean(!is.na(days_to_resolve)) * 100, 1),
             avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
             .groups = "drop") %>%
   filter(requests >= 30)
@@ -324,5 +332,347 @@ area_summary %>%
   theme_minimal() +
   theme(axis.text.y = element_text(size = 6))
 ```
+
+```{r slowest-fastest}
+short_areas <- area_summary %>%
+  filter(type_group == "Short-Turnaround") %>%
+  select(community_area, requests, perc_on_time, avg_days) %>%
+  arrange(perc_on_time)
+
+kable(head(short_areas, 5),
+      col.names = c("Community Area", "Requests", "% on Time", "Average Days"),
+      caption = "Table 4a. Short-Turnaround: 5 slowest community areas")
+kable(head(arrange(short_areas, desc(perc_on_time)), 5),
+      col.names = c("Community Area", "Requests", "% on Time", "Average Days"),
+      caption = "Table 4b. Short-Turnaround: 5 fastest community areas")
+
+long_areas <- area_summary %>%
+  filter(type_group == "Long-Turnaround") %>%
+  select(community_area, requests, perc_on_time, avg_days) %>%
+  arrange(perc_on_time)
+
+kable(head(long_areas, 5),
+      col.names = c("Community Area", "Requests", "% on Time", "Average Days"),
+      caption = "Table 5a. Long-Turnaround: 5 slowest community areas")
+kable(head(arrange(long_areas, desc(perc_on_time)), 5),
+      col.names = c("Community Area", "Requests", "% on Time", "Average Days"),
+      caption = "Table 5b. Long-Turnaround: 5 fastest community areas")
+```
+
+```{r fig-completed-both, fig.show = "hold", out.width = "50%", fig.width = 6, fig.height = 11, fig.cap = c("Figure 4a. Short-Turnaround: share of requests completed, by community area", "Figure 4b. Long-Turnaround: share of requests completed, by community area")}
+# Short-Turnaround (left)
+area_summary %>%
+  filter(type_group == "Short-Turnaround") %>%
+  ggplot(aes(x = factor(community_area, levels = 77:1), y = perc_completed)) +
+  geom_col(fill = "red") +
+  coord_flip() +
+  labs(x = "Community area", y = "% of requests completed",
+       title = "Short-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+
+# Long-Turnaround (right)
+area_summary %>%
+  filter(type_group == "Long-Turnaround") %>%
+  ggplot(aes(x = factor(community_area, levels = 77:1), y = perc_completed)) +
+  geom_col(fill = "blue") +
+  coord_flip() +
+  labs(x = "Community area", y = "% of requests completed",
+       title = "Long-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+```
+
+```{r fig-days-both, fig.show = "hold", out.width = "50%", fig.width = 6, fig.height = 12, fig.cap = c("Figure 5a. Short-Turnaround: average days to complete each request type, by community area", "Figure 5b. Long-Turnaround: average days to complete each request type, by community area")}
+type_area <- data311_clean %>%
+  group_by(type_group, community_area, sr_type) %>%
+  summarise(requests = n(),
+            avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
+            .groups = "drop") %>%
+  filter(requests >= 10)
+
+# Short-Turnaround (left)
+type_area %>%
+  filter(type_group == "Short-Turnaround") %>%
+  ggplot(aes(x = sr_type, y = factor(community_area, levels = 77:1), fill = avg_days)) +
+  geom_tile() +
+  scale_fill_gradient(low = "lightyellow", high = "darkred", name = "Average days") +
+  scale_x_discrete(labels = function(x) str_wrap(x, 12)) +
+  labs(x = NULL, y = "Community area", title = "Short-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6), legend.position = "bottom")
+
+# Long-Turnaround (right)
+type_area %>%
+  filter(type_group == "Long-Turnaround") %>%
+  ggplot(aes(x = sr_type, y = factor(community_area, levels = 77:1), fill = avg_days)) +
+  geom_tile() +
+  scale_fill_gradient(low = "lightyellow", high = "darkred", name = "Average days") +
+  scale_x_discrete(labels = function(x) str_wrap(x, 12)) +
+  labs(x = NULL, y = "Community area", title = "Long-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6), legend.position = "bottom")
+```
+
 # 5. Advanced Analysis
+
+## Prepare data
+
+I built separate decision trees for short-turnaround and long-turnaround requests.
+
+## Target: `on_time`. For short-turnaround requests, 1 = closed within 7 days. For long-turnaround requests, 1 = closed within 30 days. 0 = not resolved within that time, including still open.
+
+## Predictors: community area, longitude, latitude, request type (`sr_type`) and month created. All of these are known when a request is filed.
+
+## Avoiding leakage: I do not use `days_to_resolve`, `closed_date`, `status`, `completed_7_days`, `completed_8_to_30_days` or `time_group` as predictors, because they reveal the outcome.
+
+```{r model-data}
+model_data <- data311_clean %>%
+  filter(!is.na(type_group)) %>%
+  mutate(community_area = as.factor(community_area),
+         sr_type        = as.factor(sr_type),
+         created_month  = as.factor(created_month)) %>%
+  select(on_time, type_group, community_area, longitude, latitude, sr_type, created_month)
+
+short_data <- model_data %>% filter(type_group == "Short-Turnaround")
+long_data  <- model_data %>% filter(type_group == "Long-Turnaround")
+
+cat("Short-Turnaround rows:", nrow(short_data), "\n")
+cat("  on_time = 1:", round(mean(short_data$on_time) * 100, 1), "%\n")
+cat("  on_time = 0:", round((1 - mean(short_data$on_time)) * 100, 1), "%\n\n")
+cat("Long-Turnaround rows:", nrow(long_data), "\n")
+cat("  on_time = 1:", round(mean(long_data$on_time) * 100, 1), "%\n")
+cat("  on_time = 0:", round((1 - mean(long_data$on_time)) * 100, 1), "%\n")
+```
+
+## 5A. Short-Turnaround requests
+
+```{r short-split}
+set.seed(42)
+n <- nrow(short_data)
+train_idx <- sample(1:n, size = floor(n * 0.8))
+
+short_train <- short_data[train_idx, ]
+short_test  <- short_data[-train_idx, ]
+
+cat("Training set size:", nrow(short_train), "\n")
+cat("Test set size:", nrow(short_test), "\n")
+```
+
+```{r short-train}
+# Model 1: location only
+short_model1 <- rpart(
+  on_time ~ community_area + longitude + latitude,
+  data = short_train,
+  method = "class",
+  cp = 0.005,
+  maxdepth = 4
+)
+
+# Model 2: location + request type + month
+short_model2 <- rpart(
+  on_time ~ community_area + longitude + latitude + sr_type + created_month,
+  data = short_train,
+  method = "class",
+  cp = 0.005,
+  maxdepth = 4
+)
+```
+
+```{r short-plot1, fig.width = 10, fig.height = 6}
+rpart.plot(short_model1, type = 3, fallen.leaves = TRUE, cex = 0.7,
+           main = "Short-Turnaround Model 1: Location Only")
+```
+
+```{r short-plot2, fig.width = 11, fig.height = 7}
+rpart.plot(short_model2, type = 3, fallen.leaves = TRUE, cex = 0.7,
+           main = "Short-Turnaround Model 2: Location + Request Type + Month")
+print(short_model2)
+```
+
+```{r short-evaluate}
+# ---- Model 1 ----
+short_train_pred1 <- predict(short_model1, newdata = short_train, type = "class")
+short_test_pred1  <- predict(short_model1, newdata = short_test, type = "class")
+
+short_train_acc1 <- mean(as.numeric(short_train_pred1) - 1 == short_train$on_time)
+short_test_acc1  <- mean(as.numeric(short_test_pred1) - 1 == short_test$on_time)
+
+# factor(..., levels = c(0, 1)) keeps both columns even if the model only predicts one class
+short_confusion1 <- table(
+  Actual    = short_test$on_time,
+  Predicted = factor(as.numeric(short_test_pred1) - 1, levels = c(0, 1))
+)
+tn <- short_confusion1[1, 1]; fp <- short_confusion1[1, 2]
+fn <- short_confusion1[2, 1]; tp <- short_confusion1[2, 2]
+short_sens1 <- tp / (tp + fn)
+short_spec1 <- tn / (tn + fp)
+
+# ---- Model 2 ----
+short_train_pred2 <- predict(short_model2, newdata = short_train, type = "class")
+short_test_pred2  <- predict(short_model2, newdata = short_test, type = "class")
+
+short_train_acc2 <- mean(as.numeric(short_train_pred2) - 1 == short_train$on_time)
+short_test_acc2  <- mean(as.numeric(short_test_pred2) - 1 == short_test$on_time)
+
+short_confusion2 <- table(
+  Actual    = short_test$on_time,
+  Predicted = factor(as.numeric(short_test_pred2) - 1, levels = c(0, 1))
+)
+tn <- short_confusion2[1, 1]; fp <- short_confusion2[1, 2]
+fn <- short_confusion2[2, 1]; tp <- short_confusion2[2, 2]
+short_sens2 <- tp / (tp + fn)
+short_spec2 <- tn / (tn + fp)
+
+cat("Model 1 confusion matrix (test data):\n")
+print(short_confusion1)
+cat("\nModel 2 confusion matrix (test data):\n")
+print(short_confusion2)
+```
+
+```{r short-compare}
+short_baseline <- if_else(mean(short_test$on_time) >= 0.5,
+                          mean(short_test$on_time),
+                          1 - mean(short_test$on_time))
+
+short_comparison <- data.frame(
+  Metric = c("Training accuracy", "Test accuracy", "Train-test gap (points)",
+             "Sensitivity", "Specificity", "Number of predictors"),
+  Model_1_Location_Only = c(
+    paste0(round(short_train_acc1 * 100, 1), "%"),
+    paste0(round(short_test_acc1 * 100, 1), "%"),
+    round((short_train_acc1 - short_test_acc1) * 100, 1),
+    paste0(round(short_sens1 * 100, 1), "%"),
+    paste0(round(short_spec1 * 100, 1), "%"),
+    "3"),
+  Model_2_Location_Type_Month = c(
+    paste0(round(short_train_acc2 * 100, 1), "%"),
+    paste0(round(short_test_acc2 * 100, 1), "%"),
+    round((short_train_acc2 - short_test_acc2) * 100, 1),
+    paste0(round(short_sens2 * 100, 1), "%"),
+    paste0(round(short_spec2 * 100, 1), "%"),
+    "5")
+)
+
+kable(short_comparison, caption = "Table 6. Short-Turnaround requests: model comparison")
+
+cat("Baseline (always guess the most common outcome):", round(short_baseline * 100, 1), "%\n")
+cat("Accuracy improvement, Model 2 over Model 1:",
+    round((short_test_acc2 - short_test_acc1) * 100, 1), "percentage points\n")
+```
+
+## 5B. Long-Turnaround requests
+
+```{r long-split}
+set.seed(42)
+n <- nrow(long_data)
+train_idx <- sample(1:n, size = floor(n * 0.8))
+
+long_train <- long_data[train_idx, ]
+long_test  <- long_data[-train_idx, ]
+
+cat("Training set size:", nrow(long_train), "\n")
+cat("Test set size:", nrow(long_test), "\n")
+```
+
+```{r long-train}
+# Model 1: location only
+long_model1 <- rpart(
+  on_time ~ community_area + longitude + latitude,
+  data = long_train,
+  method = "class",
+  cp = 0.005,
+  maxdepth = 4
+)
+
+# Model 2: location + request type + month
+long_model2 <- rpart(
+  on_time ~ community_area + longitude + latitude + sr_type + created_month,
+  data = long_train,
+  method = "class",
+  cp = 0.005,
+  maxdepth = 4
+)
+```
+
+```{r long-plot1, fig.width = 10, fig.height = 6}
+rpart.plot(long_model1, type = 3, fallen.leaves = TRUE, cex = 0.7,
+           main = "Long-Turnaround Model 1: Location Only")
+```
+
+```{r long-plot2, fig.width = 11, fig.height = 7}
+rpart.plot(long_model2, type = 3, fallen.leaves = TRUE, cex = 0.7,
+           main = "Long-Turnaround Model 2: Location + Request Type + Month")
+print(long_model2)
+```
+
+```{r long-evaluate}
+# ---- Model 1 ----
+long_train_pred1 <- predict(long_model1, newdata = long_train, type = "class")
+long_test_pred1  <- predict(long_model1, newdata = long_test, type = "class")
+
+long_train_acc1 <- mean(as.numeric(long_train_pred1) - 1 == long_train$on_time)
+long_test_acc1  <- mean(as.numeric(long_test_pred1) - 1 == long_test$on_time)
+
+long_confusion1 <- table(
+  Actual    = long_test$on_time,
+  Predicted = factor(as.numeric(long_test_pred1) - 1, levels = c(0, 1))
+)
+tn <- long_confusion1[1, 1]; fp <- long_confusion1[1, 2]
+fn <- long_confusion1[2, 1]; tp <- long_confusion1[2, 2]
+long_sens1 <- tp / (tp + fn)
+long_spec1 <- tn / (tn + fp)
+
+# ---- Model 2 ----
+long_train_pred2 <- predict(long_model2, newdata = long_train, type = "class")
+long_test_pred2  <- predict(long_model2, newdata = long_test, type = "class")
+
+long_train_acc2 <- mean(as.numeric(long_train_pred2) - 1 == long_train$on_time)
+long_test_acc2  <- mean(as.numeric(long_test_pred2) - 1 == long_test$on_time)
+
+long_confusion2 <- table(
+  Actual    = long_test$on_time,
+  Predicted = factor(as.numeric(long_test_pred2) - 1, levels = c(0, 1))
+)
+tn <- long_confusion2[1, 1]; fp <- long_confusion2[1, 2]
+fn <- long_confusion2[2, 1]; tp <- long_confusion2[2, 2]
+long_sens2 <- tp / (tp + fn)
+long_spec2 <- tn / (tn + fp)
+
+cat("Model 1 confusion matrix (test data):\n")
+print(long_confusion1)
+cat("\nModel 2 confusion matrix (test data):\n")
+print(long_confusion2)
+```
+
+```{r long-compare}
+long_baseline <- if_else(mean(long_test$on_time) >= 0.5,
+                         mean(long_test$on_time),
+                         1 - mean(long_test$on_time))
+
+long_comparison <- data.frame(
+  Metric = c("Training accuracy", "Test accuracy", "Train-test gap (points)",
+             "Sensitivity", "Specificity", "Number of predictors"),
+  Model_1_Location_Only = c(
+    paste0(round(long_train_acc1 * 100, 1), "%"),
+    paste0(round(long_test_acc1 * 100, 1), "%"),
+    round((long_train_acc1 - long_test_acc1) * 100, 1),
+    paste0(round(long_sens1 * 100, 1), "%"),
+    paste0(round(long_spec1 * 100, 1), "%"),
+    "3"),
+  Model_2_Location_Type_Month = c(
+    paste0(round(long_train_acc2 * 100, 1), "%"),
+    paste0(round(long_test_acc2 * 100, 1), "%"),
+    round((long_train_acc2 - long_test_acc2) * 100, 1),
+    paste0(round(long_sens2 * 100, 1), "%"),
+    paste0(round(long_spec2 * 100, 1), "%"),
+    "5")
+)
+
+kable(long_comparison, caption = "Table 7. Long-Turnaround requests: model comparison")
+
+cat("Baseline (always guess the most common outcome):", round(long_baseline * 100, 1), "%\n")
+cat("Accuracy improvement, Model 2 over Model 1:",
+    round((long_test_acc2 - long_test_acc1) * 100, 1), "percentage points\n")
+```
 
