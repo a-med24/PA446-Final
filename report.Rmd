@@ -114,12 +114,12 @@ data311_clean <- data311_raw %>%
   mutate(
     # Ticket duration + turns dates to (YYYY-MM-DD)
     days_to_resolve = as.numeric(as.Date(substr(closed_date, 1, 10)) - as.Date(substr(created_date, 1, 10))),
-    within_7 = if_else(!is.na(days_to_resolve) & days_to_resolve <= 7, 1, 0),
-    within_30 = if_else(!is.na(days_to_resolve) & days_to_resolve <= 30, 1, 0),
+    completed_7_days = if_else(!is.na(days_to_resolve) & days_to_resolve <= 7, 1, 0),
+    completed_8_to_30_days = if_else(!is.na(days_to_resolve) & days_to_resolve <= 30, 1, 0),
     
     # Column for describing length of data
-    time_group = if_else(within_7 == 1, "0-7 days", 
-                         if_else(within_30 == 1, "8-30 days", "Over 30 days or open")),
+    time_group = if_else(completed_7_days == 1, "0-7 days", 
+                         if_else(completed_8_to_30_days == 1, "8-30 days", "Over 30 days or open")),
     
     community_area = as.numeric(community_area),
     ward = as.numeric(ward),
@@ -152,8 +152,8 @@ type_summary <- data311_clean %>%
   summarise(
     requests = n(),
     completed_7_days = round(mean(time_group == "0-7 days") * 100, 1),
-    completed_8_to_30_days = round(mean(time_group == "0-7 days") * 100, 1),
-    completed_over_30_days = round(mean(time_group == "0-7 days") * 100, 1),
+    completed_8_to_30_days = round(mean(time_group == "8-30 days") * 100, 1),
+    completed_over_30_days = round(mean(time_group == "Over 30 days or open") * 100, 1),
     avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
     .groups = "drop"
   ) %>%
@@ -170,13 +170,18 @@ kable(type_summary,
 data311_clean <- data311_clean %>%
   left_join(select(type_summary, sr_type, type_group), by = "sr_type") %>%
   mutate(
-    on_time = if_else(type_group == "Short_turnaround", completed_7_days, completed_8_to_30_days)
-  )
+    on_time = if_else(type_group == "Short-turnaround", completed_7_days, completed_8_to_30_days)
+)
 
 # Adding neighborhood income by Zip Code
 acs_clean <- acs_raw %>%
   mutate(zip_code = as.numeric(geoid)) %>%
   select(zip_code, med_income = med_income_e, total_pop = total_pop_e)
+
+data311_clean <- data311_clean %>%
+  left_join(acs_clean, by = "zip_code")
+
+avg_income <- mean(data311_clean$med_income, na.rm = TRUE)
 
 data311_clean <- data311_clean %>%
   mutate(income_group = if_else(med_income < avg_income, "Below average income ZIP", "Above average income ZIP"))
