@@ -146,6 +146,59 @@ cat("Rows after cleaning:", nrow(data311_clean), "\n")
 - Removed canceled requests. They were never worked on.
 - Removed rows with missing area. Area is needed for data analysis.
 
+```{r type-groups}
+type_summary <- data311_clean %>%
+  group_by(sr_type) %>%
+  summarise(
+    requests = n(),
+    completed_7_days = round(mean(time_group == "0-7 days") * 100, 1),
+    completed_8_to_30_days = round(mean(time_group == "0-7 days") * 100, 1),
+    completed_over_30_days = round(mean(time_group == "0-7 days") * 100, 1),
+    avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
+    .groups = "drop"
+  ) %>%
+  mutate(type_group = if_else(completed_7_days >= 50, "Short-turnaround", "Long-turnaround")) %>%
+  arrange(desc(completed_7_days))
+
+kable(type_summary,
+      col.names = c("Request Type", "Requests", "% closed in 0-7 days", "% closed in 8-30 days", "% over 30 days or still open", "Average days (closed requests)", "Group"),
+      caption = "Table 1. Request types grouped by how long they usually take")
+```
+
+```{r on-time}
+# Add each request's group, then define "on time"
+data311_clean <- data311_clean %>%
+  left_join(select(type_summary, sr_type, type_group), by = "sr_type") %>%
+  mutate(
+    on_time = if_else(type_group == "Short_turnaround", completed_7_days, completed_8_to_30_days)
+  )
+
+# Adding neighborhood income by Zip Code
+acs_clean <- acs_raw %>%
+  mutate(zip_code = as.numeric(geoid)) %>%
+  select(zip_code, med_income = med_income_e, total_pop = total_pop_e)
+
+data311_clean <- data311_clean %>%
+  mutate(income_group = if_else(med_income < avg_income, "Below average income ZIP", "Above average income ZIP"))
+
+write_csv(data311_clean, "data/processed/data311_clean.csv")
+```
+
+```{r Figure_One, fig.cap = "Figure 1. 311 Requests per 1,000 residents by Zip Code}
+zip_summary <- data311_clean %>%
+  filter(!is.na(med_income), total_pop > 1000) %>%
+  group_by(zip_code, med_income, total_pop) %>%
+  summarise(requests = n(), .groups = "drop") %>%
+  mutate(requests_per_1000 = requests / total_pop * 1000)
+
+ggplot(zip_summary, aes(x = med_income, y = requests_per_1000)) +
+  geom_point(color = "red", size = 2) +
+  geom_smooth(method = "lm", se = FALSE, color = "blue") +
+  labs(x = "Median household income of Zip Code ($)",
+       y = "Requests per 1000 residents",
+       title = "Reports to 311") +
+  theme_minimal()
+```
 # 4. Reproducible Reporting
 
 # 5. Advanced Analysis
