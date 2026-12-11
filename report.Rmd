@@ -62,13 +62,20 @@ if (!file.exists(data311)) {
 ```{r acquire-acs}
 acs_raw <- get_acs(
   geography = "zcta",
-  variables = c(med_income = "B19013_001", total_pop = "B01003_001"),
+  variables = c(total_pop = "B01003_001",
+                households = "B28002_001",
+                no_internet = "B28002_013",
+                lang_households = "C16002_001",
+                lim_eng_spanish = "C16002_004",
+                lim_eng_indo_euro = "C16002_007",
+                lim_eng_asian = "C16002_010",
+                lim_eng_other = "C16002_013"),
   year = 2023,
   output = "wide"
 ) %>%
   clean_names()
-
 ```
+
 
 # 3. Data Wrangling & Quality Checks
 
@@ -139,7 +146,7 @@ cat("Rows before cleaning:", nrow(data311_raw), "\n")
 cat("Rows after cleaning:", nrow(data311_clean), "\n")
 ```
 
-# Cleaning Decisions:
+- Cleaning Decisions:
 
 - Removed duplicates. City likely closes duplicate requests with the original request. Would affect response time.
 - Removed legacy records. Legacy records are from a prior 311 system. 
@@ -173,37 +180,69 @@ data311_clean <- data311_clean %>%
     on_time = if_else(type_group == "Short-turnaround", completed_7_days, completed_8_to_30_days)
 )
 
-# Adding neighborhood income by Zip Code
+# Adding census data (internet access, limited English) by Zip Code
 acs_clean <- acs_raw %>%
-  mutate(zip_code = as.numeric(geoid)) %>%
-  select(zip_code, med_income = med_income_e, total_pop = total_pop_e)
+  mutate(
+    zip_code = as.numeric(geoid),
+    perc_no_internet = no_internet_e / households_e * 100,
+    perc_limited_english = (lim_eng_spanish_e + lim_eng_indo_euro_e +
+                           lim_eng_asian_e + lim_eng_other_e) / lang_households_e * 100
+  ) %>%
+  select(zip_code, total_pop = total_pop_e, perc_no_internet, perc_limited_english)
 
 data311_clean <- data311_clean %>%
   left_join(acs_clean, by = "zip_code")
 
-avg_income <- mean(data311_clean$med_income, na.rm = TRUE)
-
-data311_clean <- data311_clean %>%
-  mutate(income_group = if_else(med_income < avg_income, "Below average income ZIP", "Above average income ZIP"))
-
 write_csv(data311_clean, "data/processed/data311_clean.csv")
 ```
 
-```{r Figure_One, fig.cap = "Figure 1. 311 Requests per 1,000 residents by Zip Code}
+```{r area-profile}
+area_profile <- data311_clean %>%
+  group_by(community_area) %>%
+  summarise(
+    requests = n(),
+    with_zip = sum(!is.na(perc_no_internet)),
+    perc_completed = round(mean(!is.na(days_to_resolve)) * 100, 1),
+    avg_days = round(mean(days_to_resolve, na.rom = TRUE), 1),
+    perc_no_internet = round(mean(perc_no_internet, na.rm = TRUE), 1),
+    perc_limited_english = round(mean(perc_limited_english, na.rm = TRUE), 1),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    perc_no_internet = if_else(with_zip >= 10, perc_no_internet, NA),
+    perc_limited_english = if_else(with_zip >= 10, perc_limited_english, NA)
+  )
+
+```
+
+```{r zip-summary}
 zip_summary <- data311_clean %>%
-  filter(!is.na(med_income), total_pop > 1000) %>%
-  group_by(zip_code, med_income, total_pop) %>%
+  filter(!is.na(perc_no_internet), total_pop > 1000) %>%
+  group_by(zip_code, total_pop, perc_no_internet, perc_limited_english) %>%
   summarise(requests = n(), .groups = "drop") %>%
   mutate(requests_per_1000 = requests / total_pop * 1000)
+```
 
-ggplot(zip_summary, aes(x = med_income, y = requests_per_1000)) +
+```{r fig-internet, fig.cap = "Figure 1. 311 requests per 1,000 residents vs. households without internet, by ZIP code"}
+ggplot(filter(zip_summary, requests_per_1000 < 20), aes(x = perc_no_internet, y = requests_per_1000)) +
   geom_point(color = "red", size = 2) +
   geom_smooth(method = "lm", se = FALSE, color = "blue") +
-  labs(x = "Median household income of Zip Code ($)",
-       y = "Requests per 1000 residents",
-       title = "Reports to 311") +
+  labs(x = "% of households without internet access",
+       y = "Requests per 1,000 residents",
+       title = "Do areas with less internet access report less?") +
   theme_minimal()
 ```
+
+```{r fig-english, fig.cap = "Figure 2. 311 requests per 1,000 residents vs. limited-English households, by ZIP code"}
+ggplot(filter(zip_summary, requests_per_1000 < 20), aes(x = perc_limited_english, y = requests_per_1000)) +
+  geom_point(color = "red", size = 2) +
+  geom_smooth(method = "lm", se = FALSE, color = "blue") +
+  labs(x = "% of limited-English households",
+       y = "Requests per 1,000 residents",
+       title = "Do areas with more limited-English households report less?") +
+  theme_minimal()
+```
+
 # 4. Reproducible Reporting
 
 # 5. Advanced Analysis
