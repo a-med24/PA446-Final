@@ -672,7 +672,7 @@ On the test data, the model had 512 false positives (predicted on time but actua
 
 - I aggregated results to the community-area level instead of showing individual addresses and left out community areas with fewer than 30 requests
 - I used on-time rates and requests per 1,000 residents so larger neighborhoods do not look worse because they file more requests
-- I would show the model's baseline, accuracy, and errors alongside the results so policymakers caan see its limits. Decision trees would likely help here as they have easy rules to explain.
+- I would show the model's baseline, accuracy, and errors alongside the results so policymakers can see its limits. Decision trees would likely help here as they have easy rules to explain.
 - I would present the pothole gap as something to investigate, not proof of intentional unequal treatment.
 
 ## Reproducibility
@@ -680,7 +680,7 @@ On the test data, the model had 512 false positives (predicted on time but actua
 All code is in this repository. To reproduce the results, install the packages in the set up chunk, register a Census API key with 'census_api_key()' and knit 'report.Rmd'. The downloaded 311 data is saved in 'data/raw/data311.csv'.
 
 ## AI Usage
-I utilized Claude to fix errors and correct any grammar issues only for this report. I had a bit of difficulty accessing the 311 data and it helped find the correct link. I initially thought my code was incorrect. I also double checked whether or not my decision trees seemed to make sense as I wasn't confident with the short-turnaround ones. 
+I utilized Claude to fix errors and correct any grammar issues only for this report. I had a bit of difficulty accessing the 311 data and it helped find the correct link. I initially thought my code was incorrect. I also double checked whether or not my decision trees seemed to make sense as I wasn't confident with the short-turnaround ones. I also used Claude to aid in a template for the code, mostly to help me section things with the names. 
 
 # Conclusion
 

@@ -1,0 +1,684 @@
+---
+title: "Are 311 Requests Resolved Equally Fast Across Chicago Neighborhoods"
+author: "Alex Medina"
+date: today
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(tidyverse)
+library(janitor)
+library(httr)
+library(jsonlite)
+library(tidycensus)
+library(rpart)
+library(rpart.plot)
+library(knitr)
+
+dir.create("data", showWarnings = FALSE)
+dir.create("data/raw", showWarnings = FALSE)
+dir.create("data/processed", showWarnings = FALSE)
+```
+
+# 1. Civic Problem
+
+**Research Question:** Are 311 requests resolved equally fast across Chicago neighborhoods?
+
+**Why?** 311 response times directly affect quality of life. The whole purpose of the question is to see whether certain communities may wait longer for upkeep. Tracking resolution speed across Chicago's community areas helps show whether maintenance is delivered evenly or unevenly across the city.
+
+# 2. Data Acquisition
+
+**Data Decisions:** I separated short request types and long request types toward the beginning. Judging every request time against the same clock would penalize neighborhoods that report a higher amount of slower request types
+
+```{r acquire}
+
+data311 <- "data/raw/data311.csv"
+
+if (!file.exists(data311)) {
+  api_url <- "https://data.cityofchicago.org/resource/v6vf-nfxy.json"
+  
+  response <- GET(api_url, query = list(
+    "$where" = paste("created_date >= '2025-06-01' AND created_date < '2025-09-01'",
+                     "AND (upper(sr_type) like '%POTHOLE%' OR upper(sr_type) like '%STREET LIGHT%'", "OR upper(sr_type) like '%ABANDONED VEHICLE%')"),
+    "$limit" = 50000 
+  ))
+  
+  data311_raw <- fromJSON(content(response, as = "text"))
+  
+  data311_raw <- data311_raw %>%
+    select(sr_number, sr_type, status, created_date, closed_date, community_area, ward, zip_code, latitude, longitude, duplicate, legacy_record)
+  
+  write_csv(data311_raw, data311)
+}
+  data311_raw <- read_csv(data311) %>%
+    clean_names()
+  
+  nrow(data311_raw)
+  head(data311_raw)
+  
+```
+
+```{r acquire-acs}
+acs_raw <- get_acs(
+  geography = "zcta",
+  variables = c(total_pop = "B01003_001",
+                households = "B28002_001",
+                no_internet = "B28002_013",
+                lang_households = "C16002_001",
+                lim_eng_spanish = "C16002_004",
+                lim_eng_indo_euro = "C16002_007",
+                lim_eng_asian = "C16002_010",
+                lim_eng_other = "C16002_013"),
+  year = 2023,
+  output = "wide"
+) %>%
+  clean_names()
+```
+**Data Utilized:** I utilized June-August 2025 311 service requests for potholes, street lights, and abandoned vehicles from the Chicago Data Portal API using GET() and fromJSON(). I also pulled data from 2019-2023 5-year American Community Survey using 'tidycensus' for internet and language data by zip code. I limited requests to June-August 2025 because one API request returns at most 50,000 rows, and these three months (39,472 requests) fit within that limit. Results reflect summer conditions and may differ in other seasons.
+
+# 3. Data Wrangling & Quality Checks
+
+```{r Data-pre-filtering}
+# Num Request Types
+data311_raw %>%
+  group_by(sr_type) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  arrange(desc(count)) %>%
+  kable(caption = "Requests by type")
+
+# Status
+data311_raw %>%
+  group_by(status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  kable(caption = "Requests by status")
+
+# Duplicates
+data311_raw %>%
+  group_by(duplicate) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  kable(caption = "Duplicate Requests")
+
+# Missing values
+data311_raw %>%
+  summarise(across(c(sr_type, status, created_date, closed_date, community_area, ward, zip_code, latitude, longitude),
+                   ~ sum(is.na(.)))) %>%
+  kable(caption = "Missing values by column")
+
+n_distinct(data311_raw$community_area)
+
+```
+
+Initial quality checks on the 39,472 raw 311 records showed 8,240 duplicates, 11,251 missing a zip code, 107 missing a community area, 98 missing a ward, and 25 missing latitude/longitude. By status, 39,113 were completed, 347 open, and 12 canceled.
+
+```{r Data-Clean}
+data311_clean <- data311_raw %>%
+  # Removing records that shouldn't be analysed
+  filter(
+    is.na(duplicate) | duplicate == FALSE,
+    is.na(legacy_record) | legacy_record == FALSE,
+    status != "Canceled",
+    !is.na(created_date)
+  ) %>%
+  mutate(
+    # Ticket duration + turns dates to (YYYY-MM-DD)
+    days_to_resolve = as.numeric(as.Date(substr(closed_date, 1, 10)) - as.Date(substr(created_date, 1, 10))),
+    completed_7_days = if_else(!is.na(days_to_resolve) & days_to_resolve <= 7, 1, 0),
+    completed_8_to_30_days = if_else(!is.na(days_to_resolve) & days_to_resolve <= 30, 1, 0),
+    
+    # Column for describing length of data
+    time_group = if_else(completed_7_days == 1, "0-7 days", 
+                         if_else(completed_8_to_30_days == 1, "8-30 days", "Over 30 days or open")),
+    
+    community_area = as.numeric(community_area),
+    ward = as.numeric(ward),
+    longitude = as.numeric(longitude),
+    latitude = as.numeric(latitude),
+    zip_code = as.numeric(zip_code),
+    created_month = substr(created_date, 6, 7)
+  ) %>%
+  filter(
+    community_area >= 1, community_area <= 77,
+    !is.na(longitude),
+    !is.na(latitude),
+    is.na(days_to_resolve) | days_to_resolve >= 0
+  )
+
+cat("Rows before cleaning:", nrow(data311_raw), "\n")
+cat("Rows after cleaning:", nrow(data311_clean), "\n")
+```
+
+**Cleaning Decisions:**
+
+- Removed duplicates. City likely closes duplicate requests with the original request. Would affect response time.
+- Removed legacy records. Legacy records are from a prior 311 system. 
+- Removed canceled requests. They were never worked on.
+- Kept open requests. They count as not resolved on time, since all were open more than 30 days when the data was downloaded.
+- Removed rows with missing area. Area is needed for data analysis.
+
+```{r type-groups}
+type_summary <- data311_clean %>%
+  group_by(sr_type) %>%
+  summarise(
+    requests = n(),
+    completed_7_days = round(mean(time_group == "0-7 days") * 100, 1),
+    completed_8_to_30_days = round(mean(time_group == "8-30 days") * 100, 1),
+    completed_over_30_days = round(mean(time_group == "Over 30 days or open") * 100, 1),
+    avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
+    .groups = "drop"
+  ) %>%
+  mutate(type_group = if_else(completed_7_days >= 50, "Short-Turnaround", "Long-Turnaround")) %>%
+  arrange(desc(completed_7_days))
+
+kable(type_summary,
+      col.names = c("Request Type", "Requests", "% closed in 0-7 days", "% closed in 8-30 days", "% over 30 days or still open", "Average days (closed requests)", "Group"),
+      caption = "Table 1. Request types grouped by how long they usually take")
+```
+
+In Table 1, request types with at least 50% closed within 0-7 days are grouped as Short-Turnaround: Street Light Out Complaint, Street Light Pole Damage Complaint, and Street Light On During Day Complaint. Request types below 50% in 0-7 days are grouped as Long-Turnaround: Abandoned Vehicle Complaint, Pothole in Street Complaint, Alley Pothole Complaint, and Street Light Pole Door Missing Complaint. Street Light Pole Door Missing stands out, with 72.6% taking over 30 days or remaining open with an average of about 122 days for closed requests.
+
+```{r on-time}
+# Add each request's group, then define "on time"
+data311_clean <- data311_clean %>%
+  left_join(select(type_summary, sr_type, type_group), by = "sr_type") %>%
+  mutate(
+    on_time = if_else(type_group == "Short-Turnaround", completed_7_days, completed_8_to_30_days)
+)
+
+# Adding census data by Zip Code
+acs_clean <- acs_raw %>%
+  mutate(
+    zip_code = as.numeric(geoid),
+    perc_no_internet = no_internet_e / households_e * 100,
+    perc_limited_english = (lim_eng_spanish_e + lim_eng_indo_euro_e +
+                           lim_eng_asian_e + lim_eng_other_e) / lang_households_e * 100
+  ) %>%
+  select(zip_code, total_pop = total_pop_e, perc_no_internet, perc_limited_english)
+
+data311_clean <- data311_clean %>%
+  left_join(acs_clean, by = "zip_code")
+
+write_csv(data311_clean, "data/processed/data311_clean.csv")
+```
+
+The following sections are to find if neighborhoods that report less face any language barriers or less internet access. Unfortunately, this is limited with census population areas only being available by ZIP code so this is 1000 residents by ZIP code. This was to check any other possible independent variables outside of testing just by area aka checking if there are any areas that naturally don't submit as many requests due to outlying factors
+
+```{r zip-summary}
+zip_summary <- data311_clean %>%
+  filter(!is.na(perc_no_internet), total_pop > 1000) %>%
+  group_by(zip_code, total_pop, perc_no_internet, perc_limited_english) %>%
+  summarise(requests = n(), .groups = "drop") %>%
+  mutate(requests_per_1000 = requests / total_pop * 1000)
+```
+
+```{r figure-internet, fig.cap = "Figure 1. 311 requests per 1,000 residents vs. households without internet, by ZIP code (2 outlier ZIPs excluded)"}
+ggplot(filter(zip_summary, requests_per_1000 < 20), aes(x = perc_no_internet, y = requests_per_1000)) +
+  geom_point(color = "red", size = 2) +
+  geom_smooth(method = "lm", se = FALSE, color = "blue") +
+  labs(x = "% of households without internet access",
+       y = "Requests per 1,000 residents",
+       title = "Do areas with less internet access report less?") +
+  theme_minimal()
+```
+
+The trend slopes upward, so lower home internet access does not appear to suppress reporting rates
+
+```{r figure-english, fig.cap = "Figure 2. 311 requests per 1,000 residents vs. limited-English households, by ZIP code (2 outlier ZIPs excluded)"}
+ggplot(filter(zip_summary, requests_per_1000 < 20), aes(x = perc_limited_english, y = requests_per_1000)) +
+  geom_point(color = "red", size = 2) +
+  geom_smooth(method = "lm", se = FALSE, color = "blue") +
+  labs(x = "% of limited-English households",
+       y = "Requests per 1,000 residents",
+       title = "Do areas with more limited-English households report less?") +
+  theme_minimal()
+```
+
+The trend is nearly flat, showing no clear relationship between limited-English households and reporting rates.
+
+# 4. Findings
+
+## Average time to resolve each request type
+
+```{r avg-time}
+avg_by_req_type <- data311_clean %>%
+  group_by(sr_type) %>%
+  summarise(
+    requests = n(),
+    closed = sum(!is.na(days_to_resolve)),
+    still_open = sum(is.na(days_to_resolve)),
+    avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
+    .groups = "drop"
+  ) %>%
+  arrange(avg_days)
+
+kable(avg_by_req_type, col.names = c("Request Type", "Requests", "Closed", "Still Open", "Average Days to Resolve (Closed)"), caption = "Table 2. Average time to resolve each request type")
+
+```
+Across the 31,146 cleaned requests in Table 2, majority were already closed with only 270 still open. Closed averages span 7.3 days (Street Light Out) to 121.6 days (Street Light Pole Door Missing)
+
+```{r area-summary}
+area_summary <- data311_clean %>%
+  group_by(type_group, community_area) %>%
+  summarise(requests = n(),
+            perc_on_time = round(mean(on_time) * 100, 1),
+            perc_completed = round(mean(!is.na(days_to_resolve)) * 100, 1),
+            avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
+            .groups = "drop") %>%
+  filter(requests >= 30)
+
+# Table 3a: Short-Turnaround
+area_summary %>%
+  filter(type_group == "Short-Turnaround") %>%
+  summarise(areas = n(),
+            lowest = min(perc_on_time),
+            avg = round(mean(perc_on_time), 1),
+            highest = max(perc_on_time),
+            .groups = "drop") %>%
+  mutate(gap = highest - lowest) %>%
+  kable(col.names = c("Community Areas", "Lowest % on Time", "Average % on Time", "Highest % on Time", "Gap (points)"),
+        caption = "Table 3a. Short-Turnaround: How much on-time rates differ across community areas")
+
+# Table 3b: Long-Turnaround
+area_summary %>%
+  filter(type_group == "Long-Turnaround") %>%
+  summarise(areas = n(),
+            lowest = min(perc_on_time),
+            avg = round(mean(perc_on_time), 1),
+            highest = max(perc_on_time),
+            .groups = "drop") %>%
+  mutate(gap = highest - lowest) %>%
+  kable(col.names = c("Community Areas", "Lowest % on Time", "Average % on Time", "Highest % on Time", "Gap (points)"),
+        caption = "Table 3b. Long-Turnaround: How much on-time rates differ across community areas")
+```
+
+On-time rates vary widely across community areas: 68.5% to 93.5% for short-turnaround requests (Table 3a), a 25-point gap, and 53.7% to 95.7% for long-turnaround requests (Table 3b), a 42-point gap. Requests are not resolved equally fast across neighborhoods, and the gap is larger for long-turnaround requests.
+
+```{r figure-area-both, fig.show = "hold", out.width = "50%", fig.height = 11, fig.cap = "Figure 3. On-time rate by community area: short-turnaround (left, red, within 7 days) and long-turnaround (right, blue, within 30 days)"}
+
+area_summary %>%
+  filter(type_group == "Short-Turnaround") %>%
+  ggplot(aes(x = factor(community_area, levels = 77:1), y = perc_on_time)) +
+  geom_col(fill = "red") +
+  coord_flip() +
+  labs(x = "Community area",
+       y = "% resolved on time (within 7 days)",
+       title = "Short-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+
+area_summary %>%
+  filter(type_group == "Long-Turnaround") %>%
+  ggplot(aes(x = factor(community_area, levels = 77:1), y = perc_on_time)) +
+  geom_col(fill = "blue") +
+  coord_flip() +
+  labs(x = "Community area",
+       y = "% resolved on time (within 30 days)",
+       title = "Long-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+```
+
+```{r slowest-fastest}
+short_areas <- area_summary %>%
+  filter(type_group == "Short-Turnaround") %>%
+  select(community_area, requests, perc_on_time, avg_days) %>%
+  arrange(perc_on_time)
+
+kable(head(short_areas, 5),
+      col.names = c("Community Area", "Requests", "% on Time", "Average Days"),
+      caption = "Table 4a. Short-Turnaround: 5 slowest community areas")
+kable(head(arrange(short_areas, desc(perc_on_time)), 5),
+      col.names = c("Community Area", "Requests", "% on Time", "Average Days"),
+      caption = "Table 4b. Short-Turnaround: 5 fastest community areas")
+
+long_areas <- area_summary %>%
+  filter(type_group == "Long-Turnaround") %>%
+  select(community_area, requests, perc_on_time, avg_days) %>%
+  arrange(perc_on_time)
+
+kable(head(long_areas, 5),
+      col.names = c("Community Area", "Requests", "% on Time", "Average Days"),
+      caption = "Table 5a. Long-Turnaround: 5 slowest community areas")
+kable(head(arrange(long_areas, desc(perc_on_time)), 5),
+      col.names = c("Community Area", "Requests", "% on Time", "Average Days"),
+      caption = "Table 5b. Long-Turnaround: 5 fastest community areas")
+```
+
+Geographic patterns are mixed. Short-Turnaround is slowest in areas 67 (West Englewood), 8 (Near North Side), 7 (Lincoln Park), 32 (Loop), and 3 (Uptown), and fastest in 34 (Armour Square), 35 (Douglas), 54 (Riverdale), 15 (Portage Park), and 31 (Lower West Side). Long-Turnaround is slowest in 27 (East Garfield Park), 28 (Near West Side), 9 (Edison Park), 36 (Oakland), and 12 (Forest Glen), and fastest in 32 (Loop), 45 (Avalon Park), 52 (East Side), 50 (Pullman), and 44 (Chatham). The slowest areas include both higher- and lower-income neighborhoods, so there is no simple pattern. The Loop stands out: it is among the slowest for short-turnaround requests but the fastest for long-turnaround requests.
+
+Nearly all requests were eventually completed (only 270 still open), so differences between neighborhoods are about speed, not whether requests get completed.
+
+```{r figure-days-both, fig.show = "hold", out.width = "50%", fig.height = 11, fig.cap = "Figure 4. Average days to complete each request type, by community area: short-turnaround (left) and long-turnaround (right). Blank cells have fewer than 10 requests."}
+type_area <- data311_clean %>%
+  group_by(type_group, community_area, sr_type) %>%
+  summarise(requests = n(),
+            avg_days = round(mean(days_to_resolve, na.rm = TRUE), 1),
+            .groups = "drop") %>%
+  filter(requests >= 10)
+
+type_area %>%
+  filter(type_group == "Short-Turnaround") %>%
+  ggplot(aes(x = sr_type, y = factor(community_area, levels = 77:1), fill = avg_days)) +
+  geom_tile() +
+  scale_fill_gradient(low = "yellow", high = "red", name = "Average days") +
+  scale_x_discrete(labels = function(x) str_wrap(x, 12)) +
+  labs(x = NULL, y = "Community area", title = "Short-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6), legend.position = "bottom")
+
+type_area %>%
+  filter(type_group == "Long-Turnaround") %>%
+  ggplot(aes(x = sr_type, y = factor(community_area, levels = 77:1), fill = avg_days)) +
+  geom_tile() +
+  scale_fill_gradient(low = "yellow", high = "red", name = "Average days") +
+  scale_x_discrete(labels = function(x) str_wrap(x, 12)) +
+  labs(x = NULL, y = "Community area", title = "Long-Turnaround") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6), legend.position = "bottom")
+```
+Pothole averages vary widely by area, missing pole doors are slow across areas where they occur, and request mix influences aggregate area rates. Abandoned vehicles make up about 65% of long-turnaround requests and are mostly on time, so an area with many abandoned vehicle requests can look faster overall. Comparing within each request type, as this figure does, gives a fairer picture.
+
+# 5. Advanced Analysis
+
+## Prepare data
+
+I built separate decision trees for short-turnaround and long-turnaround requests.
+
+**Target:** `on_time`. 1 = closed within 7 days for short-turnaround or 30 days for long-turnaround. Otherwise 0.
+
+**Predictors:** community area, longitude, latitude, request type and month created. All of these are known when a request is filed.
+
+**Avoiding leakage:** `days_to_resolve`, `closed_date`, `status`, `completed_7_days`, `completed_8_to_30_days` and `time_group` are excluded.
+
+```{r model-data}
+model_data <- data311_clean %>%
+  filter(!is.na(type_group)) %>%
+  mutate(community_area = as.factor(community_area),
+         sr_type        = as.factor(sr_type),
+         created_month  = as.factor(created_month)) %>%
+  select(on_time, type_group, community_area, longitude, latitude, sr_type, created_month)
+
+short_data <- model_data %>% filter(type_group == "Short-Turnaround")
+long_data  <- model_data %>% filter(type_group == "Long-Turnaround")
+
+cat("Short-Turnaround rows:", nrow(short_data), "\n")
+cat("  on_time = 1:", round(mean(short_data$on_time) * 100, 1), "%\n")
+cat("  on_time = 0:", round((1 - mean(short_data$on_time)) * 100, 1), "%\n\n")
+cat("Long-Turnaround rows:", nrow(long_data), "\n")
+cat("  on_time = 1:", round(mean(long_data$on_time) * 100, 1), "%\n")
+cat("  on_time = 0:", round((1 - mean(long_data$on_time)) * 100, 1), "%\n")
+```
+
+## 5A. Short-Turnaround requests
+
+```{r short-split}
+set.seed(42)
+n <- nrow(short_data)
+train_idx <- sample(1:n, size = floor(n * 0.8))
+
+short_train <- short_data[train_idx, ]
+short_test  <- short_data[-train_idx, ]
+
+cat("Training set size:", nrow(short_train), "\n")
+cat("Test set size:", nrow(short_test), "\n")
+```
+
+```{r short-train}
+
+short_model1 <- rpart(
+  on_time ~ community_area + longitude + latitude,
+  data = short_train,
+  method = "class",
+  cp = 0.005,
+  maxdepth = 4
+)
+
+short_model2 <- rpart(
+  on_time ~ community_area + longitude + latitude + sr_type + created_month,
+  data = short_train,
+  method = "class",
+  cp = 0.005,
+  maxdepth = 4
+)
+```
+
+```{r short-plot1, fig.width = 10, fig.height = 6}
+rpart.plot(short_model1, type = 3, fallen.leaves = TRUE, cex = 0.7,
+           main = "Short-Turnaround Model 1: Location Only")
+```
+
+```{r short-plot2, fig.width = 11, fig.height = 7}
+rpart.plot(short_model2, type = 3, fallen.leaves = TRUE, cex = 0.7,
+           main = "Short-Turnaround Model 2: Location + Request Type + Month")
+print(short_model2)
+```
+
+```{r short-evaluate}
+
+short_train_pred1 <- predict(short_model1, newdata = short_train, type = "class")
+short_test_pred1  <- predict(short_model1, newdata = short_test, type = "class")
+
+short_train_acc1 <- mean(as.numeric(short_train_pred1) - 1 == short_train$on_time)
+short_test_acc1  <- mean(as.numeric(short_test_pred1) - 1 == short_test$on_time)
+
+short_confusion1 <- table(
+  Actual    = short_test$on_time,
+  Predicted = factor(as.numeric(short_test_pred1) - 1, levels = c(0, 1))
+)
+tn <- short_confusion1[1, 1]; fp <- short_confusion1[1, 2]
+fn <- short_confusion1[2, 1]; tp <- short_confusion1[2, 2]
+short_sens1 <- tp / (tp + fn)
+short_spec1 <- tn / (tn + fp)
+
+short_train_pred2 <- predict(short_model2, newdata = short_train, type = "class")
+short_test_pred2  <- predict(short_model2, newdata = short_test, type = "class")
+
+short_train_acc2 <- mean(as.numeric(short_train_pred2) - 1 == short_train$on_time)
+short_test_acc2  <- mean(as.numeric(short_test_pred2) - 1 == short_test$on_time)
+
+short_confusion2 <- table(
+  Actual    = short_test$on_time,
+  Predicted = factor(as.numeric(short_test_pred2) - 1, levels = c(0, 1))
+)
+tn <- short_confusion2[1, 1]; fp <- short_confusion2[1, 2]
+fn <- short_confusion2[2, 1]; tp <- short_confusion2[2, 2]
+short_sens2 <- tp / (tp + fn)
+short_spec2 <- tn / (tn + fp)
+
+cat("Model 1 confusion matrix (test data):\n")
+print(short_confusion1)
+cat("\nModel 2 confusion matrix (test data):\n")
+print(short_confusion2)
+```
+
+```{r short-compare}
+short_baseline <- if_else(mean(short_test$on_time) >= 0.5,
+                          mean(short_test$on_time),
+                          1 - mean(short_test$on_time))
+
+short_comparison <- data.frame(
+  Metric = c("Training accuracy", "Test accuracy", "Train-test gap (points)",
+             "Sensitivity", "Specificity", "Number of predictors"),
+  Model_1_Location_Only = c(
+    paste0(round(short_train_acc1 * 100, 1), "%"),
+    paste0(round(short_test_acc1 * 100, 1), "%"),
+    round((short_train_acc1 - short_test_acc1) * 100, 1),
+    paste0(round(short_sens1 * 100, 1), "%"),
+    paste0(round(short_spec1 * 100, 1), "%"),
+    "3"),
+  Model_2_Location_Type_Month = c(
+    paste0(round(short_train_acc2 * 100, 1), "%"),
+    paste0(round(short_test_acc2 * 100, 1), "%"),
+    round((short_train_acc2 - short_test_acc2) * 100, 1),
+    paste0(round(short_sens2 * 100, 1), "%"),
+    paste0(round(short_spec2 * 100, 1), "%"),
+    "5")
+)
+
+kable(short_comparison, caption = "Table 6. Short-Turnaround requests: model comparison")
+
+cat("Baseline (always guess the most common outcome):", round(short_baseline * 100, 1), "%\n")
+cat("Accuracy improvement, Model 2 over Model 1:",
+    round((short_test_acc2 - short_test_acc1) * 100, 1), "percentage points\n")
+```
+
+Neither short-turnaround model beats the 83.8% majority-class baseline. Both trees made no splits and predict "on time" for every request, which is why sensitivity is 100% and specificity is 0%: they catch every on-time request but none of the late ones. These features do not separate late short-turnaround tickets from on-time ones, so for street light requests, lateness does not follow a clear neighborhood pattern.
+
+## 5B. Long-Turnaround requests
+
+```{r long-split}
+set.seed(42)
+n <- nrow(long_data)
+train_idx <- sample(1:n, size = floor(n * 0.8))
+
+long_train <- long_data[train_idx, ]
+long_test  <- long_data[-train_idx, ]
+
+cat("Training set size:", nrow(long_train), "\n")
+cat("Test set size:", nrow(long_test), "\n")
+```
+
+```{r long-train}
+long_model1 <- rpart(
+  on_time ~ community_area + longitude + latitude,
+  data = long_train,
+  method = "class",
+  cp = 0.005,
+  maxdepth = 4
+)
+
+long_model2 <- rpart(
+  on_time ~ community_area + longitude + latitude + sr_type + created_month,
+  data = long_train,
+  method = "class",
+  cp = 0.005,
+  maxdepth = 4
+)
+```
+
+```{r long-plot1, fig.width = 10, fig.height = 6}
+rpart.plot(long_model1, type = 3, fallen.leaves = TRUE, cex = 0.7,
+           main = "Long-Turnaround Model 1: Location Only")
+```
+
+```{r long-plot2, fig.width = 11, fig.height = 7}
+rpart.plot(long_model2, type = 3, fallen.leaves = TRUE, cex = 0.7,
+           main = "Long-Turnaround Model 2: Location + Request Type + Month")
+print(long_model2)
+```
+
+```{r long-evaluate}
+
+long_train_pred1 <- predict(long_model1, newdata = long_train, type = "class")
+long_test_pred1  <- predict(long_model1, newdata = long_test, type = "class")
+
+long_train_acc1 <- mean(as.numeric(long_train_pred1) - 1 == long_train$on_time)
+long_test_acc1  <- mean(as.numeric(long_test_pred1) - 1 == long_test$on_time)
+
+long_confusion1 <- table(
+  Actual    = long_test$on_time,
+  Predicted = factor(as.numeric(long_test_pred1) - 1, levels = c(0, 1))
+)
+tn <- long_confusion1[1, 1]; fp <- long_confusion1[1, 2]
+fn <- long_confusion1[2, 1]; tp <- long_confusion1[2, 2]
+long_sens1 <- tp / (tp + fn)
+long_spec1 <- tn / (tn + fp)
+
+long_train_pred2 <- predict(long_model2, newdata = long_train, type = "class")
+long_test_pred2  <- predict(long_model2, newdata = long_test, type = "class")
+
+long_train_acc2 <- mean(as.numeric(long_train_pred2) - 1 == long_train$on_time)
+long_test_acc2  <- mean(as.numeric(long_test_pred2) - 1 == long_test$on_time)
+
+long_confusion2 <- table(
+  Actual    = long_test$on_time,
+  Predicted = factor(as.numeric(long_test_pred2) - 1, levels = c(0, 1))
+)
+tn <- long_confusion2[1, 1]; fp <- long_confusion2[1, 2]
+fn <- long_confusion2[2, 1]; tp <- long_confusion2[2, 2]
+long_sens2 <- tp / (tp + fn)
+long_spec2 <- tn / (tn + fp)
+
+cat("Model 1 confusion matrix (test data):\n")
+print(long_confusion1)
+cat("\nModel 2 confusion matrix (test data):\n")
+print(long_confusion2)
+```
+
+```{r long-compare}
+long_baseline <- if_else(mean(long_test$on_time) >= 0.5,
+                         mean(long_test$on_time),
+                         1 - mean(long_test$on_time))
+
+long_comparison <- data.frame(
+  Metric = c("Training accuracy", "Test accuracy", "Train-test gap (points)",
+             "Sensitivity", "Specificity", "Number of predictors"),
+  Model_1_Location_Only = c(
+    paste0(round(long_train_acc1 * 100, 1), "%"),
+    paste0(round(long_test_acc1 * 100, 1), "%"),
+    round((long_train_acc1 - long_test_acc1) * 100, 1),
+    paste0(round(long_sens1 * 100, 1), "%"),
+    paste0(round(long_spec1 * 100, 1), "%"),
+    "3"),
+  Model_2_Location_Type_Month = c(
+    paste0(round(long_train_acc2 * 100, 1), "%"),
+    paste0(round(long_test_acc2 * 100, 1), "%"),
+    round((long_train_acc2 - long_test_acc2) * 100, 1),
+    paste0(round(long_sens2 * 100, 1), "%"),
+    paste0(round(long_spec2 * 100, 1), "%"),
+    "5")
+)
+
+kable(long_comparison, caption = "Table 7. Long-Turnaround requests: model comparison")
+
+cat("Baseline (always guess the most common outcome):", round(long_baseline * 100, 1), "%\n")
+cat("Accuracy improvement, Model 2 over Model 1:",
+    round((long_test_acc2 - long_test_acc1) * 100, 1), "percentage points\n")
+```
+
+Model 2 has minimal overfitting (82.7% training vs. 81.6% test accuracy) and beats location-only Model 1 by 5.5 points, so Model 2 is recommended. Model 1 made no splits and only matches the 76.1% baseline, meaning location alone does not predict speed.
+
+The first split separates request type: abandoned vehicles are ~87% on time. Potholes split sharply by community area: in areas such as 26 (West Garfield Park), 27 (East Garfield Park), and 29 (North Lawndale), only about 22% of pothole requests were resolved within 30 days, compared with about 87% in areas such as 1-8 and 43-55. Missing pole doors are almost always late (12% on time). Once request type is known, location matters a lot for potholes.
+
+On the test data, the model had 512 false positives (predicted on time but actually late) and 273 false negatives (predicted late but actually on time). False positives mislead residents and hide backlogs, while false negatives over-flag delays. False positives are more concerning for expectations and backlog tracking.
+
+# 6. Ethics & Fairness Reflection
+
+## Biases and limitations
+
+- The dataset only includes problems residents chose to report. We lose data in neighborhoods with fewer requests as they may have fewer problem as well as with residents who are less likely to use 311 in terms of possible tech savvyness. I did attempt to check this in Figures 1-2, but did not find lower reporting in ZIP codes with less internet access or more limited-English households, but then again, it is only with data that did have ZIP Codes, so we miss locations where they didn't provide zip codes.
+
+- With the missing locations not being applied to the data, we do also have some data quality issues. Not with just that, but the ones that were duplicates as well. 
+
+- We also have to think about whether requests becoming "closed" actually mean "fixed." Often in my work as IT, we don't always close requests that are fixed as we may transfer it to different teams, or set it aside and make a new request for a different time.
+
+- The data also only covers June-August due to limitations, so results may differ depending on request types that are more often in different seasons. 
+
+## How these biases could affect decisions
+
+- If my decision tree was used, it would lead to deciding which requests to prioritize and could direct resources away from neighborhoods where potholes are already resolved more slowly.
+
+- Abandoned vehicles make up about 65% of long-turnaround requests and are usually on time, an area with many abandoned vehicle reports can look like it gets faster service
+
+- The model shows that location matters for potholes but that could also be becoming because of how busy each area is
+
+- A false positive means a resident waits longer than expected. Using the model to set expectations could hide backlogs in the slower areas.
+
+## How would you responsibly present findings to policymakers?
+
+- I aggregated results to the community-area level instead of showing individual addresses and left out community areas with fewer than 30 requests
+- I used on-time rates and requests per 1,000 residents so larger neighborhoods do not look worse because they file more requests
+- I would show the model's baseline, accuracy, and errors alongside the results so policymakers can see its limits. Decision trees would likely help here as they have easy rules to explain.
+- I would present the pothole gap as something to investigate, not proof of intentional unequal treatment.
+
+## Reproducibility
+
+All code is in this repository. To reproduce the results, install the packages in the set up chunk, register a Census API key with 'census_api_key()' and knit 'report.Rmd'. The downloaded 311 data is saved in 'data/raw/data311.csv'.
+
+## AI Usage
+I utilized Claude to fix errors and correct any grammar issues only for this report. I had a bit of difficulty accessing the 311 data and it helped find the correct link. I initially thought my code was incorrect. I also double checked whether or not my decision trees seemed to make sense as I wasn't confident with the short-turnaround ones. 
+
+# Conclusion
+
+**Are 311 requests resolved equally fast across Chicago neighborhoods?**
+No, 311 requests are not resolved equally fast across Chicago neighborhoods, with on-time rates spanning 25 percentage points for short-turnaround requests and 42 percentage points for long-turnaround requests. The decision tree shows that once request type is accounted for, geography plays a major role specifically for pothole turnaround times, while missing pole doors are slow across the board.

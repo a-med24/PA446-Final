@@ -1,0 +1,13 @@
+project:
+  type: website
+  output-dir: docs
+  render:
+    - index.qmd
+
+website:
+  title: "Chicago 311 Resolution Times Across Chicago Community Areas"
+
+format:
+  html:
+    theme: lux
+    toc: true
